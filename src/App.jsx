@@ -134,6 +134,7 @@ export default function App() {
   const fakeCallTimeoutRef = useRef(null)
   const alertCountdownIntervalRef = useRef(null)
   const silentSOSIntervalRef = useRef(null)
+  const ringtoneRef = useRef(null)
 
   // Check-in State
   const [checkinTime, setCheckinTime] = useState('Today, 8:30 PM')
@@ -263,6 +264,91 @@ export default function App() {
     return () => clearInterval(tickInterval)
   }, [fakeCallState])
 
+  // Handle Fake Call Sound & Speech
+  useEffect(() => {
+    // Helper to start the Web Audio API ringtone (Opening theme chime motif)
+    const startRingtone = () => {
+      try {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContext) return null;
+        
+        const audioCtx = new AudioContext();
+        
+        const playRingSequence = () => {
+          const now = audioCtx.currentTime;
+          
+          // iPhone-like electronic ringtone motif (double chime pulse)
+          const playNote = (freq, start, duration) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            
+            osc.type = 'triangle'; // Marimba-like warmer tone
+            osc.frequency.setValueAtTime(freq, start);
+            
+            gain.gain.setValueAtTime(0, start);
+            gain.gain.linearRampToValueAtTime(0.15, start + 0.01);
+            gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+            
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.start(start);
+            osc.stop(start + duration);
+          };
+          
+          // E5, G5, A5, B5 double sequence
+          const notes = [659.25, 783.99, 880.00, 987.77];
+          notes.forEach((freq, idx) => {
+            playNote(freq, now + (idx * 0.12), 0.25);
+            playNote(freq, now + 0.6 + (idx * 0.12), 0.25);
+          });
+        };
+        
+        playRingSequence();
+        const interval = setInterval(playRingSequence, 2500);
+        
+        return { audioCtx, interval };
+      } catch (err) {
+        console.error("Audio Context failed", err);
+        return null;
+      }
+    };
+
+    if (fakeCallState === 'incoming') {
+      ringtoneRef.current = startRingtone();
+    } else if (fakeCallState === 'active') {
+      if (ringtoneRef.current) {
+        clearInterval(ringtoneRef.current.interval);
+        if (ringtoneRef.current.audioCtx.state !== 'closed') {
+          ringtoneRef.current.audioCtx.close();
+        }
+        ringtoneRef.current = null;
+      }
+
+      // Clear any ongoing speech synthesis when call becomes active
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } else {
+      if (ringtoneRef.current) {
+        clearInterval(ringtoneRef.current.interval);
+        if (ringtoneRef.current.audioCtx.state !== 'closed') {
+          ringtoneRef.current.audioCtx.close();
+        }
+        ringtoneRef.current = null;
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    }
+
+    return () => {
+      if (ringtoneRef.current) {
+        clearInterval(ringtoneRef.current.interval);
+      }
+    };
+  }, [fakeCallState, fakeCallScenario]);
+
   // Handle Alert Countdown Modals (Fall, Accident)
   useEffect(() => {
     if (activeModal === 'alert_fall' || activeModal === 'alert_accident') {
@@ -351,6 +437,15 @@ export default function App() {
     const mins = Math.floor(seconds / 60).toString().padStart(2, '0')
     const secs = (seconds % 60).toString().padStart(2, '0')
     return `${mins}:${secs}`
+  }
+
+  const getUserInitials = (name) => {
+    if (!name) return 'U'
+    const parts = name.trim().split(/\s+/)
+    if (parts.length >= 2) {
+      return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+    }
+    return parts[0][0].toUpperCase()
   }
 
   // Handle outside panel actions (Presenter simulator tools)
@@ -693,15 +788,20 @@ export default function App() {
                     className="btn btn-primary" 
                     style={{ marginTop: '16px' }}
                     onClick={() => {
-                      if (!loginEmail.trim() || !loginPassword.trim()) {
-                        showToast('Email and password cannot be empty!', 'danger')
+                      const trimmedInput = loginEmail.trim().toLowerCase()
+                      const trimmedPassword = loginPassword.trim()
+                      const isEmailMatch = trimmedInput === user.email.trim().toLowerCase()
+                      const isPhoneMatch = loginEmail.trim() === user.phone.trim()
+
+                      if (!trimmedInput || !trimmedPassword) {
+                        showToast('Email/Phone and password cannot be empty!', 'danger')
                         return
                       }
-                      if (loginEmail !== user.email || loginPassword !== registeredPassword) {
-                        showToast('Invalid email or password!', 'danger')
+                      if ((!isEmailMatch && !isPhoneMatch) || trimmedPassword !== registeredPassword) {
+                        showToast('Invalid email, phone, or password!', 'danger')
                         return
                       }
-                      setUser(prev => ({ ...prev, email: loginEmail }))
+                      setUser(prev => ({ ...prev, email: isEmailMatch ? loginEmail.trim() : prev.email }))
                       showToast('Logged in successfully')
                       navigateTo('home')
                     }}
@@ -810,11 +910,11 @@ export default function App() {
                       }
                       setUser(prev => ({
                         ...prev,
-                        name: signupName,
-                        phone: signupPhone,
-                        email: signupEmail
+                        name: signupName.trim(),
+                        phone: signupPhone.trim(),
+                        email: signupEmail.trim()
                       }))
-                      setRegisteredPassword(signupPassword)
+                      setRegisteredPassword(signupPassword.trim())
                       showToast('Account setup initiated')
                       navigateTo('permissions')
                     }}
@@ -937,10 +1037,10 @@ export default function App() {
                   <div className="home-header">
                     <div className="home-greet">
                       <h4>Good afternoon</h4>
-                      <h3>Sarah</h3>
+                      <h3>{user.name ? user.name.split(/\s+/)[0] : 'User'}</h3>
                     </div>
                     <div className="avatar-circle">
-                      SP
+                      {getUserInitials(user.name)}
                     </div>
                   </div>
 
@@ -992,32 +1092,32 @@ export default function App() {
                       Quick Actions
                     </h3>
                     <div className="quick-actions-grid">
-                      <div className="action-card" onClick={() => navigateTo('contacts')}>
-                        <div className="action-icon" style={{ background: '#f1f5f9', color: '#475569' }}>
+                      <div className="action-card contacts" onClick={() => navigateTo('contacts')}>
+                        <div className="action-icon">
                           <User size={18} />
                         </div>
-                        <h4 style={{ marginTop: '4px' }}>Contacts</h4>
+                        <h4>Contacts</h4>
                       </div>
 
-                      <div className="action-card" onClick={() => navigateTo('fake_call')}>
-                        <div className="action-icon" style={{ background: '#f1f5f9', color: '#475569' }}>
+                      <div className="action-card fake-call" onClick={() => navigateTo('fake_call')}>
+                        <div className="action-icon">
                           <Phone size={18} />
                         </div>
-                        <h4 style={{ marginTop: '4px' }}>Fake Call</h4>
+                        <h4>Fake Call</h4>
                       </div>
 
-                      <div className="action-card" onClick={() => navigateTo('safe_route')}>
-                        <div className="action-icon" style={{ background: '#f1f5f9', color: '#475569' }}>
+                      <div className="action-card safe-route" onClick={() => navigateTo('safe_route')}>
+                        <div className="action-icon">
                           <Map size={18} />
                         </div>
-                        <h4 style={{ marginTop: '4px' }}>Safe Route</h4>
+                        <h4>Safe Route</h4>
                       </div>
 
-                      <div className="action-card" onClick={() => navigateTo('live_tracking')}>
-                        <div className="action-icon" style={{ background: '#f1f5f9', color: '#475569' }}>
+                      <div className="action-card live-track" onClick={() => navigateTo('live_tracking')}>
+                        <div className="action-icon">
                           <Compass size={18} />
                         </div>
-                        <h4 style={{ marginTop: '4px' }}>Live Track</h4>
+                        <h4>Live Track</h4>
                       </div>
                     </div>
                   </div>
@@ -1549,7 +1649,7 @@ export default function App() {
                   {/* User Profile Card (Sarah Parker) */}
                   <div className="settings-profile-header">
                     <div className="settings-avatar-wrapper">
-                      <div className="settings-avatar-circle">SP</div>
+                      <div className="settings-avatar-circle">{getUserInitials(user.name)}</div>
                       <div className="settings-avatar-edit-icon" onClick={() => showToast('Avatar edit is mock.')}>
                         <Edit2 size={12} />
                       </div>
